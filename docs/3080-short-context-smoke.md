@@ -8,8 +8,6 @@ Status as of 2026-12-16: prepared only. No build or hardware run has been verifi
 - Engine source: [`MarcoTool/Strata`](https://github.com/MarcoTool/Strata/tree/gfx906-ep), `gfx906-ep` commit [`c8db84f46763d8f9b93a4de8135ce308835466d3`](https://github.com/MarcoTool/Strata/commit/c8db84f46763d8f9b93a4de8135ce308835466d3).
 - Project deployment guide: https://github.com/MarcoTool/PDHyperMix-Strata-gfx906/blob/main/docs/DEPLOY.md
 - Benchmark report: https://github.com/MarcoTool/PDHyperMix-Strata-gfx906/blob/main/docs/BENCHMARKS.md
-- Ash's separate draft design: https://github.com/azg-dev/inference/blob/main/docs/swarm-3080-prefill-dual-mi50-decode.md
-- MI50 bring-up runbook: https://github.com/azg-dev/Strata/blob/mixed-arena-3080-7900xtx/docs/mi50-gfx906-bringup.md
 - Reference model/quant: Qwen3.8-Flash-Next IQ3_S.
 - Reference hardware: RTX 3070 16GB for CUDA prefill, two MI50s for HIP decode, same host.
 - Smoke target: RTX 3080 10GB for CUDA prefill, two MI50s for HIP decode, same host.
@@ -38,7 +36,7 @@ The reference IQ3_S expert arena is about 47 GiB and both engines need memory to
 
 ## Configuration for the first smoke
 
-Start from [`scripts/pd.short.env.example`](../scripts/pd.short.env.example), not the 262K defaults in `scripts/pd.env.example`.
+The paths and port values in the [sample config](../scripts/pd.short.env.example) are proposed placeholders, not values observed from a host. Replace them only after an authorized host preflight.
 
 - `MAX_CONTEXT=8192` and `KV_RESIDENT=8192` are both set together. `pd_cfg.py` passes both values to both engines from the same `pd.env`, which is required by the session fingerprint.
 - `MMPROJ=` keeps this first request text-only; the regular sample file has image input configured.
@@ -52,7 +50,7 @@ Do not build or start services until access, the preflight, and approval for the
 
 The upstream launcher used fixed container names and force-removed them, and it attempted a host NUMA sysctl change when passwordless sudo was available. This branch changes startup to refuse existing container names, label only its own containers, and leave NUMA balancing unchanged by default. Set `PD_SET_NUMA_BALANCING=1` only after separately approving that host change.
 
-The sample uses a unique prefix, image tags, work directory, shared arena path and session directory. The engine endpoints bind to `127.0.0.1`; keep them local. The data directory is mounted read-only by the engines. Confirm the test ports are free first.
+The sample uses a unique prefix, image tags, work directory, shared arena path and session directory. Keep engine endpoints loopback-only and local. The data directory is mounted read-only by the engines. Confirm the configured test ports are free first.
 
 `pd_down.sh` stops only containers with the branch's project label. Do not use `pd_down.sh --free-arena` unless the isolated test arena and slot files have been confirmed to belong only to this test. The option permanently removes those files from `/dev/shm`.
 
