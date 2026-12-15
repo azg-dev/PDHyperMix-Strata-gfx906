@@ -5,7 +5,17 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/pd.env"
-mkdir -p "$WORK"; cp "$HERE/pd_router.py" "$WORK/"
+CONTAINER_PREFIX="${CONTAINER_PREFIX:-pdhm}"
+if [[ ! "$CONTAINER_PREFIX" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  echo "invalid CONTAINER_PREFIX: use letters, digits, dot, underscore or hyphen" >&2; exit 1
+fi
+C_PRE="${CONTAINER_PREFIX}-pre"
+C_DEC="${CONTAINER_PREFIX}-dec"
+C_ROUTER="${CONTAINER_PREFIX}-router"
+PD_LABEL="pdhm.project=$CONTAINER_PREFIX"
+case "$ARENA" in "/dev/shm/$CONTAINER_PREFIX/"*) ;; *) echo "ARENA must be isolated under /dev/shm/$CONTAINER_PREFIX" >&2; exit 1 ;; esac
+case "$SLOTS" in "/dev/shm/$CONTAINER_PREFIX/"*) ;; *) echo "SLOTS must be isolated under /dev/shm/$CONTAINER_PREFIX" >&2; exit 1 ;; esac
+mkdir -p "$WORK" "$(dirname "$ARENA")"; cp "$HERE/pd_router.py" "$WORK/"
 python3 "$HERE/pd_cfg.py" "$HERE/pd.env" || exit 1
 
 # ---- both images from one commit, or the decode engine refuses the prefill engine's sessions
@@ -27,7 +37,9 @@ if [ "$avail" -lt "$need" ]; then
   echo "MemAvailable ${avail} GiB, needs ${need} GiB: stop whatever else holds RAM (another Strata without --shared-expert-arena?)"; exit 1
 fi
 mkdir -p "$SLOTS"; chmod 777 "$SLOTS"
-sudo -n sysctl -q -w kernel.numa_balancing=0 2>/dev/null || echo "note: could not set numa_balancing=0 (two NUMA nodes: decode is slower with it on)"
+if [ "${PD_SET_NUMA_BALANCING:-0}" = "1" ]; then
+  sudo -n sysctl -q -w kernel.numa_balancing=0 || { echo "could not set numa_balancing=0; no engine was started" >&2; exit 1; }
+fi
 
 ready() {   # port container
   for i in $(seq 1 300); do
@@ -37,13 +49,18 @@ ready() {   # port container
   done
   return 1
 }
-docker rm -f pd-pre pd-dec pd-router >/dev/null 2>&1
+for c in "$C_PRE" "$C_DEC" "$C_ROUTER"; do
+  if docker ps -a --format '{{.Names}}' | grep -Fxq "$c"; then
+    echo "refusing to start: container '$c' already exists; inspect it before choosing another CONTAINER_PREFIX" >&2
+    exit 1
+  fi
+done
 
 t0=$(date +%s)
-docker run -d --name pd-pre $DOCKER_ARGS --gpus "device=$PRE_GPU" --network host --ipc host -v /dev/shm:/dev/shm \
-  -e HOME=/tmp -v "$DATA":/data -v "$WORK":"$WORK" "$IMG_PRE" \
+docker run -d --name "$C_PRE" --label "$PD_LABEL" $DOCKER_ARGS --gpus "device=$PRE_GPU" --network host --ipc host -v /dev/shm:/dev/shm \
+  -e HOME=/tmp -v "$DATA":/data:ro -v "$WORK":"$WORK" "$IMG_PRE" \
   -c "cd /opt/strata && exec .venv/bin/python serve/server.py --engine strata --config $WORK/pd-pre.json --host 127.0.0.1 --port $PORT_PRE --slot-save-path $SLOTS" >/dev/null
-ready "$PORT_PRE" pd-pre || { echo "prefill engine failed"; tail -20 "$WORK/pd-pre.log"; exit 1; }
+ready "$PORT_PRE" "$C_PRE" || { echo "prefill engine failed"; tail -20 "$WORK/pd-pre.log"; exit 1; }
 echo "prefill engine ready after $(( $(date +%s) - t0 )) s"
 
 # the GPU device groups by the host's numbers: the image may not know the names (render is missing in the ROCm image)
@@ -62,14 +79,14 @@ if [ -n "${MMPROJ:-}" ] && [ "${DEC_ENCODER:-prefill-gpu}" = "prefill-gpu" ]; th
   chmod +x "$V/strata-vision.sh"
   dec_gpu="--gpus device=$PRE_GPU"
 fi
-docker run -d --name pd-dec $DOCKER_ARGS $dec_gpu --network host --ipc host -v /dev/shm:/dev/shm --device /dev/kfd --device /dev/dri \
+docker run -d --name "$C_DEC" --label "$PD_LABEL" $DOCKER_ARGS $dec_gpu --network host --ipc host -v /dev/shm:/dev/shm --device /dev/kfd --device /dev/dri \
   $gids -e HOME=/tmp/home -e HSA_OVERRIDE_GFX_VERSION=9.0.6 -e HIP_VISIBLE_DEVICES="$DEC_HIP_DEVICES" $DEC_ENV \
-  -v "$DATA":/data -v "$WORK":"$WORK" "$IMG_DEC" \
+  -v "$DATA":/data:ro -v "$WORK":"$WORK" "$IMG_DEC" \
   -lc "mkdir -p /tmp/home && cd /opt/strata && exec .venv/bin/python serve/server.py --engine strata --config $WORK/pd-dec.json --host 127.0.0.1 --port $PORT_DEC --slot-save-path $SLOTS" >/dev/null
-ready "$PORT_DEC" pd-dec || { echo "decode engine failed"; tail -20 "$WORK/pd-dec.log"; exit 1; }
+ready "$PORT_DEC" "$C_DEC" || { echo "decode engine failed"; tail -20 "$WORK/pd-dec.log"; exit 1; }
 echo "decode engine ready after $(( $(date +%s) - t0 )) s"
 
-docker run -d --name pd-router --network host -v "$WORK":"$WORK" -v /dev/shm:/dev/shm \
+docker run -d --name "$C_ROUTER" --label "$PD_LABEL" --network host -v "$WORK":"$WORK" -v /dev/shm:/dev/shm \
   -e PD_PORT="$PORT_ROUTER" -e PD_PRE_PORT="$PORT_PRE" -e PD_DEC_PORT="$PORT_DEC" -e PD_SLOTS="$SLOTS" -e PD_MIN_CHARS="$PD_MIN_CHARS" \
   -e PD_IMAGES="${PD_IMAGES:-prefill}" \
   --entrypoint python3 "$IMG_ROUTER" "$WORK/pd_router.py" >/dev/null

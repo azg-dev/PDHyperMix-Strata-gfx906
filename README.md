@@ -1,5 +1,11 @@
 # PDHyperMix-Strata-MI50
 
+## Downstream 3080 short-context branch
+
+Prepared 2026-12-16 from the public upstream [`MarcoTool/PDHyperMix-Strata-gfx906`](https://github.com/MarcoTool/PDHyperMix-Strata-gfx906) at commit [`4ff35625128f8a94884e176c9c54a48fd1ee2f28`](https://github.com/MarcoTool/PDHyperMix-Strata-gfx906/commit/4ff35625128f8a94884e176c9c54a48fd1ee2f28). The matching Strata engine source is [`MarcoTool/Strata`](https://github.com/MarcoTool/Strata/tree/gfx906-ep) branch `gfx906-ep` at [`c8db84f46763d8f9b93a4de8135ce308835466d3`](https://github.com/MarcoTool/Strata/commit/c8db84f46763d8f9b93a4de8135ce308835466d3). This branch targets a text-only, short-context check of the existing same-host CUDA-prefill/HIP-decode session handoff on an RTX 3080 and two MI50s. Hardware has not been tested on this branch. It preserves the upstream Qwen3.8-Flash-Next IQ3_S deployment and does not validate the separate Qwen4 swarm design.
+
+The branch-local smoke configuration and stop points are in [3080 short-context smoke test](docs/3080-short-context-smoke.md). The launcher changes use separate container labels/names and isolate the shared-memory files; startup no longer deletes containers with upstream's fixed names or changes NUMA balancing by default.
+
 **English** · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md)
 
 **Prefill / decode disaggregation on a single machine: a high-memory-bandwidth GPU handles decode, a matrix-strong GPU handles prefill.**
